@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Scanner Operacional — Locação</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --err: #dc2626;
+      --primary: #2563eb;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Arial, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 72px;
+    }
+    header {
+      padding: 12px 16px; background: #020617; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: var(--card); border: 1px solid var(--border);
+    }
+    .badge.online { border-color: var(--ok); color: #86efac; }
+    .badge.offline { border-color: var(--warn); color: #fcd34d; }
+
+    main { padding: 14px; display: flex; flex-direction: column; gap: 12px; max-width: 640px; width: 100%; margin: 0 auto; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { font-size: 12px; color: var(--muted); font-weight: 600; display: flex; flex-direction: column; gap: 4px; }
+    input, select {
+      min-height: 48px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 16px; width: 100%;
+    }
+    button {
+      min-height: 48px; border: 0; border-radius: 10px; font-weight: 700; font-size: 15px;
+      color: #fff; cursor: pointer; touch-action: manipulation;
+    }
+    .btn-primary { background: var(--primary); }
+    .btn-ok { background: var(--ok); }
+    .btn-warn { background: var(--warn); }
+    .btn-ghost { background: #334155; }
+
+    .feedback {
+      padding: 14px; border-radius: 12px; font-weight: 700; font-size: 15px;
+      border: 2px solid transparent; display: none;
+    }
+    .feedback.show { display: block; }
+    .feedback.ok { background: #052e16; border-color: var(--ok); color: #bbf7d0; }
+    .feedback.warn { background: #451a03; border-color: var(--warn); color: #fde68a; }
+    .feedback.err { background: #450a0a; border-color: var(--err); color: #fecaca; }
+
+    video { width: 100%; max-height: 240px; border-radius: 10px; background: #000; object-fit: cover; display: none; }
+    video.active { display: block; }
+
+    .queue-item {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px;
+    }
+    .status-tag { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: #334155; }
+
+    nav.bottom {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #020617;
+      border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(3, 1fr);
+      padding: 6px 8px; gap: 6px;
+    }
+    nav.bottom button { min-height: 48px; font-size: 13px; background: #1e293b; }
+    nav.bottom button.active { background: var(--primary); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>Scanner Operacional</strong>
+      <div id="queueCounter" style="font-size:12px;color:var(--muted)">Fila: 0 pendente(s)</div>
+    </div>
+    <span id="netBadge" class="badge offline">OFFLINE</span>
+  </header>
+
+  <main>
+    <!-- ABA 1: BIPAGEM -->
+    <section id="tab-scan" class="card">
+      <div class="row2">
+        <label>Romaneio ID
+          <input id="romaneioId" type="text" value="rom_0042" autocapitalize="off">
+        </label>
+        <label>Direção
+          <select id="direction">
+            <option value="OUT" selected>SAÍDA (OUT)</option>
+            <option value="IN">RETORNO (IN)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="row2">
+        <label>Condição
+          <select id="condition">
+            <option value="OK" selected>OK (Normal)</option>
+            <option value="DAMAGED">AVARIA (DAMAGED)</option>
+          </select>
+        </label>
+        <label>Modo de leitura
+          <select id="captureMode">
+            <option value="BLUETOOTH_HID" selected>Leitor Bluetooth / HID</option>
+            <option value="MOBILE_CAMERA">Câmera do Celular</option>
+          </select>
+        </label>
+      </div>
+
+      <label>Código da etiqueta (label_code)
+        <input id="labelInput" type="text" placeholder="Bipe ou digite ex.: VMX-TOT-014" autocomplete="off" autocapitalize="characters">
+      </label>
+
+      <div class="row2">
+        <button class="btn-ok" onclick="submitScan()">Registrar Bipagem</button>
+        <button id="btnCamera" class="btn-ghost" onclick="toggleCamera()">Abrir Câmera</button>
+      </div>
+
+      <video id="cameraVideo" playsinline muted></video>
+
+      <div id="feedbackBox" class="feedback"></div>
+    </section>
+
+    <!-- ABA 2: FILA OFFLINE -->
+    <section id="tab-queue" class="card hidden">
+      <div class="row2">
+        <button class="btn-primary" onclick="syncQueue()">Sincronizar Agora</button>
+        <button class="btn-warn" onclick="clearSynced()">Limpar Sincronizados</button>
+      </div>
+      <div id="queueList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </section>
+
+    <!-- ABA 3: CONFIGURAÇÃO -->
+    <section id="tab-config" class="card hidden">
+      <label>URL do Web App (/exec)
+        <input id="apiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+      </label>
+      <label>API Key (sua chave pura)
+        <input id="apiKey" type="password" placeholder="Cole sua chave secreta">
+      </label>
+      <label>Device ID
+        <input id="deviceId" type="text" value="dev_mobile_01">
+      </label>
+      <button class="btn-primary" onclick="saveConfig()">Salvar Configuração</button>
+    </section>
+  </main>
+
+  <nav class="bottom">
+    <button id="nav-scan" class="active" onclick="switchTab('scan')">Bipar</button>
+    <button id="nav-queue" onclick="switchTab('queue')">Fila</button>
+    <button id="nav-config" onclick="switchTab('config')">Config</button>
+  </nav>
+
+  <script>
+    const STORAGE_CFG = 'vmx_scanner_cfg_v1';
+    const STORAGE_QUEUE = 'vmx_scanner_queue_v1';
+    let stream = null;
+    let scanLoopId = null;
+
+    function loadConfig() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_CFG) || '{}'); } catch { return {}; }
+    }
+    function saveConfig() {
+      const cfg = {
+        apiUrl: document.getElementById('apiUrl').value.trim(),
+        apiKey: document.getElementById('apiKey').value.trim(),
+        deviceId: document.getElementById('deviceId').value.trim() || 'dev_mobile_01'
+      };
+      localStorage.setItem(STORAGE_CFG, JSON.stringify(cfg));
+      showFeedback('ok', 'Configuração salva no aparelho.');
+    }
+
+    function loadQueue() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_QUEUE) || '[]'); } catch { return []; }
+    }
+    function saveQueue(q) {
+      localStorage.setItem(STORAGE_QUEUE, JSON.stringify(q));
+      renderQueue();
+    }
+
+    function uuid() {
+      if (crypto && crypto.randomUUID) return crypto.randomUUID();
+      return 'evt_' + Date.now() + '_' + Math.random().toString(16).slice(2, 8);
+    }
+
+    function beepAndVibrate(type) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        if (type === 'ok') { osc.frequency.value = 880; gain.gain.value = 0.08; osc.start(); osc.stop(ctx.currentTime + 0.12); navigator.vibrate && navigator.vibrate(80); }
+        else if (type === 'warn') { osc.frequency.value = 520; gain.gain.value = 0.12; osc.start(); osc.stop(ctx.currentTime + 0.25); navigator.vibrate && navigator.vibrate([120, 80, 120]); }
+        else { osc.frequency.value = 220; gain.gain.value = 0.15; osc.start(); osc.stop(ctx.currentTime + 0.45); navigator.vibrate && navigator.vibrate([250, 100, 250]); }
+      } catch {}
+    }
+
+    function showFeedback(type, msg) {
+      const box = document.getElementById('feedbackBox');
+      box.className = 'feedback show ' + type;
+      box.textContent = msg;
+    }
+
+    function updateNetBadge() {
+      const online = navigator.onLine;
+      const el = document.getElementById('netBadge');
+      el.textContent = online ? 'ONLINE' : 'OFFLINE';
+      el.className = 'badge ' + (online ? 'online' : 'offline');
+    }
+
+    function applyCaptureModeInput() {
+      const mode = document.getElementById('captureMode').value;
+      const input = document.getElementById('labelInput');
+      if (mode === 'BLUETOOTH_HID') {
+        input.setAttribute('inputmode', 'none');
+        input.focus();
+      } else {
+        input.removeAttribute('inputmode');
+      }
+    }
+
+    function submitScan(overrideCode) {
+      const input = document.getElementById('labelInput');
+      const code = String(overrideCode || input.value || '').trim().toUpperCase();
+      if (!code) return showFeedback('warn', 'Informe ou bipe um label_code.');
+
+      const cfg = loadConfig();
+      const item = {
+        client_event_id: uuid(),
+        romaneio_id: document.getElementById('romaneioId').value.trim(),
+        label_code: code,
+        direction: document.getElementById('direction').value,
+        condition: document.getElementById('condition').value,
+        device_id: cfg.deviceId || 'dev_mobile_01',
+        capture_mode: document.getElementById('captureMode').value,
+        device_timestamp: new Date().toISOString(),
+        sync_status: 'PENDING'
+      };
+
+      const queue = loadQueue();
+      queue.unshift(item);
+      saveQueue(queue);
+
+      input.value = '';
+      applyCaptureModeInput();
+
+      if (item.condition === 'DAMAGED') {
+        beepAndVibrate('warn');
+        showFeedback('warn', `AVARIA registrada na fila: ${code}`);
+      } else {
+        beepAndVibrate('ok');
+        showFeedback('ok', `Na fila: ${code} (${item.direction})`);
+      }
+
+      if (navigator.onLine) syncQueue();
+    }
+
+    async function syncQueue() {
+      const cfg = loadConfig();
+      if (!cfg.apiUrl || !cfg.apiKey) {
+        return showFeedback('warn', 'Configure URL e API Key na aba Config para sincronizar.');
+      }
+
+      const queue = loadQueue();
+      const pending = queue.filter(i => i.sync_status === 'PENDING' || i.sync_status === 'CONFLICT');
+      if (pending.length === 0) return;
+
+      const batch = pending.slice(0, 100);
+      try {
+        // text/plain evita preflight CORS no Google Apps Script
+        const resp = await fetch(cfg.apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            route: '/v1/scans/batch',
+            auth: { token: cfg.apiKey },
+            payload: { scans: batch }
+          })
+        });
+        const json = await resp.json();
+        if (!json.ok) throw new Error(json.error?.message || 'Falha na API');
+
+        const map = new Map((json.data?.results || []).map(r => [r.client_event_id, r.result]));
+        const updated = queue.map(item => {
+          const res = map.get(item.client_event_id);
+          return res ? { ...item, sync_status: res } : item;
+        });
+        saveQueue(updated);
+        showFeedback('ok', `Sincronizado lote de ${batch.length} bipagem(ns).`);
+      } catch (err) {
+        showFeedback('err', 'Falha ao sincronizar (mantido offline): ' + err.message);
+      }
+    }
+
+    function clearSynced() {
+      const remaining = loadQueue().filter(i => i.sync_status === 'PENDING');
+      saveQueue(remaining);
+    }
+
+    function renderQueue() {
+      const q = loadQueue();
+      const pendingCount = q.filter(i => i.sync_status === 'PENDING').length;
+      document.getElementById('queueCounter').textContent = `Fila: ${pendingCount} pendente(s)`;
+
+      const list = document.getElementById('queueList');
+      list.innerHTML = q.length ? q.map(i => `
+        <div class="queue-item">
+          <div>
+            <strong>${i.label_code}</strong> · ${i.direction} · ${i.condition}
+            <div style="font-size:11px;color:var(--muted)">${i.romaneio_id} · ${i.client_event_id.slice(0, 8)}</div>
+          </div>
+          <span class="status-tag">${i.sync_status}</span>
+        </div>
+      `).join('') : '<div style="color:var(--muted);font-size:13px;">Nenhuma bipagem na fila.</div>';
+    }
+
+    async function toggleCamera() {
+      const video = document.getElementById('cameraVideo');
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        cancelAnimationFrame(scanLoopId);
+        video.classList.remove('active');
+        document.getElementById('btnCamera').textContent = 'Abrir Câmera';
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream;
+        await video.play();
+        video.classList.add('active');
+        document.getElementById('btnCamera').textContent = 'Fechar Câmera';
+
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['qr_code', 'code_128'] });
+          let lastCode = '';
+          let lastTime = 0;
+
+          const tick = async () => {
+            if (!stream) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes.length > 0) {
+                const raw = String(codes[0].rawValue || '').trim().toUpperCase();
+                const now = Date.now();
+                if (raw && (raw !== lastCode || now - lastTime > 2500)) {
+                  lastCode = raw;
+                  lastTime = now;
+                  submitScan(raw);
+                }
+              }
+            } catch {}
+            scanLoopId = requestAnimationFrame(tick);
+          };
+          scanLoopId = requestAnimationFrame(tick);
+        } else {
+          showFeedback('warn', 'Câmera aberta, mas este navegador não tem BarcodeDetector nativo. Use o campo de texto.');
+        }
+      } catch (err) {
+        showFeedback('err', 'Não foi possível acessar a câmera: ' + err.message);
+      }
+    }
+
+    function switchTab(tab) {
+      ['scan', 'queue', 'config'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('nav-' + t).classList.toggle('active', t === tab);
+      });
+      if (tab === 'scan') applyCaptureModeInput();
+    }
+
+    // Enter dispara o envio imediato (padrão de leitores HID)
+    document.getElementById('labelInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); submitScan(); }
+    });
+    document.getElementById('captureMode').addEventListener('change', applyCaptureModeInput);
+
+    window.addEventListener('online', () => { updateNetBadge(); syncQueue(); });
+    window.addEventListener('offline', updateNetBadge);
+
+    // Inicialização
+    const cfg = loadConfig();
+    if (cfg.apiUrl) document.getElementById('apiUrl').value = cfg.apiUrl;
+    if (cfg.apiKey) document.getElementById('apiKey').value = cfg.apiKey;
+    if (cfg.deviceId) document.getElementById('deviceId').value = cfg.deviceId;
+    updateNetBadge();
+    renderQueue();
+    applyCaptureModeInput();
+  </script>
+</body>
+</html>
