@@ -83,7 +83,7 @@
       <strong>Scanner Operacional</strong>
       <div id="queueCounter" style="font-size:12px;color:var(--muted)">Fila: 0 pendente(s)</div>
     </div>
-    <span id="netBadge" class="badge offline">OFFLINE</span>
+    <span id="netBadge" class="badge offline">Sem conexão</span>
   </header>
 
   <main>
@@ -95,9 +95,9 @@
         </label>
         <label>Direção
           <select id="direction">
-           <option value="OUT" selected>Saída</option>
-           <option value="IN">Retorno</option>
-        </select>
+            <option value="OUT" selected>Saída</option>
+            <option value="IN">Retorno</option>
+          </select>
         </label>
       </div>
 
@@ -166,6 +166,16 @@
     let stream = null;
     let scanLoopId = null;
 
+    const DIR_LABEL = { OUT: 'Saída', IN: 'Retorno' };
+    const COND_LABEL = { OK: 'Normal', DAMAGED: 'Avaria' };
+    const SYNC_LABEL = {
+      PENDING: 'Pendente',
+      SYNCED: 'Sincronizado',
+      DUPLICATE_IGNORED: 'Duplicada',
+      CONFLICT: 'Conflito',
+      ENVIADO_CONFIRMAR: 'Enviado (conferir)'
+    };
+
     function loadConfig() {
       try { return JSON.parse(localStorage.getItem(STORAGE_CFG) || '{}'); } catch { return {}; }
     }
@@ -213,7 +223,7 @@
     function updateNetBadge() {
       const online = navigator.onLine;
       const el = document.getElementById('netBadge');
-      el.textContent = online ? 'ONLINE' : 'OFFLINE';
+      el.textContent = online ? 'Conectado' : 'Sem conexão';
       el.className = 'badge ' + (online ? 'online' : 'offline');
     }
 
@@ -231,7 +241,7 @@
     function submitScan(overrideCode) {
       const input = document.getElementById('labelInput');
       const code = String(overrideCode || input.value || '').trim().toUpperCase();
-      if (!code) return showFeedback('warn', 'Informe ou bipe um label_code.');
+      if (!code) return showFeedback('warn', 'Informe ou bipe um código de etiqueta.');
 
       const cfg = loadConfig();
       const item = {
@@ -255,10 +265,10 @@
 
       if (item.condition === 'DAMAGED') {
         beepAndVibrate('warn');
-        showFeedback('warn', `AVARIA registrada na fila: ${code}`);
+        showFeedback('warn', `Avaria registrada na fila: ${code}`);
       } else {
         beepAndVibrate('ok');
-        showFeedback('ok', `Na fila: ${code} (${item.direction})`);
+        showFeedback('ok', `Na fila: ${code} (${DIR_LABEL[item.direction] || item.direction})`);
       }
 
       if (navigator.onLine) syncQueue();
@@ -276,9 +286,10 @@
 
       const batch = pending.slice(0, 100);
       try {
-        // text/plain evita preflight CORS no Google Apps Script
-        const resp = await fetch(cfg.apiUrl, {
+        // text/plain evita preflight CORS; no-cors envia sem bloquear resposta opaca do Apps Script
+        await fetch(cfg.apiUrl, {
           method: 'POST',
+          mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             route: '/v1/scans/batch',
@@ -286,16 +297,13 @@
             payload: { scans: batch }
           })
         });
-        const json = await resp.json();
-        if (!json.ok) throw new Error(json.error?.message || 'Falha na API');
-
-        const map = new Map((json.data?.results || []).map(r => [r.client_event_id, r.result]));
-        const updated = queue.map(item => {
-          const res = map.get(item.client_event_id);
-          return res ? { ...item, sync_status: res } : item;
-        });
+        const updated = queue.map(item =>
+          batch.some(b => b.client_event_id === item.client_event_id)
+            ? { ...item, sync_status: 'ENVIADO_CONFIRMAR' }
+            : item
+        );
         saveQueue(updated);
-        showFeedback('ok', `Sincronizado lote de ${batch.length} bipagem(ns).`);
+        showFeedback('ok', `Enviado lote de ${batch.length} bipagem(ns). Confira na planilha.`);
       } catch (err) {
         showFeedback('err', 'Falha ao sincronizar (mantido offline): ' + err.message);
       }
@@ -315,87 +323,12 @@
       list.innerHTML = q.length ? q.map(i => `
         <div class="queue-item">
           <div>
-            <strong>${i.label_code}</strong> · ${i.direction} · ${i.condition}
+            <strong>${i.label_code}</strong> · ${DIR_LABEL[i.direction] || i.direction} · ${COND_LABEL[i.condition] || i.condition}
             <div style="font-size:11px;color:var(--muted)">${i.romaneio_id} · ${i.client_event_id.slice(0, 8)}</div>
           </div>
-          <span class="status-tag">${i.sync_status}</span>
+          <span class="status-tag">${SYNC_LABEL[i.sync_status] || i.sync_status}</span>
         </div>
       `).join('') : '<div style="color:var(--muted);font-size:13px;">Nenhuma bipagem na fila.</div>';
     }
 
     async function toggleCamera() {
-      const video = document.getElementById('cameraVideo');
-      if (stream) {
-        stream.getTracks().forEach(t => t.stop());
-        stream = null;
-        cancelAnimationFrame(scanLoopId);
-        video.classList.remove('active');
-        document.getElementById('btnCamera').textContent = 'Abrir Câmera';
-        return;
-      }
-
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        video.srcObject = stream;
-        await video.play();
-        video.classList.add('active');
-        document.getElementById('btnCamera').textContent = 'Fechar Câmera';
-
-        if ('BarcodeDetector' in window) {
-          const detector = new BarcodeDetector({ formats: ['qr_code', 'code_128'] });
-          let lastCode = '';
-          let lastTime = 0;
-
-          const tick = async () => {
-            if (!stream) return;
-            try {
-              const codes = await detector.detect(video);
-              if (codes.length > 0) {
-                const raw = String(codes[0].rawValue || '').trim().toUpperCase();
-                const now = Date.now();
-                if (raw && (raw !== lastCode || now - lastTime > 2500)) {
-                  lastCode = raw;
-                  lastTime = now;
-                  submitScan(raw);
-                }
-              }
-            } catch {}
-            scanLoopId = requestAnimationFrame(tick);
-          };
-          scanLoopId = requestAnimationFrame(tick);
-        } else {
-          showFeedback('warn', 'Câmera aberta, mas este navegador não tem BarcodeDetector nativo. Use o campo de texto.');
-        }
-      } catch (err) {
-        showFeedback('err', 'Não foi possível acessar a câmera: ' + err.message);
-      }
-    }
-
-    function switchTab(tab) {
-      ['scan', 'queue', 'config'].forEach(t => {
-        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
-        document.getElementById('nav-' + t).classList.toggle('active', t === tab);
-      });
-      if (tab === 'scan') applyCaptureModeInput();
-    }
-
-    // Enter dispara o envio imediato (padrão de leitores HID)
-    document.getElementById('labelInput').addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); submitScan(); }
-    });
-    document.getElementById('captureMode').addEventListener('change', applyCaptureModeInput);
-
-    window.addEventListener('online', () => { updateNetBadge(); syncQueue(); });
-    window.addEventListener('offline', updateNetBadge);
-
-    // Inicialização
-    const cfg = loadConfig();
-    if (cfg.apiUrl) document.getElementById('apiUrl').value = cfg.apiUrl;
-    if (cfg.apiKey) document.getElementById('apiKey').value = cfg.apiKey;
-    if (cfg.deviceId) document.getElementById('deviceId').value = cfg.deviceId;
-    updateNetBadge();
-    renderQueue();
-    applyCaptureModeInput();
-  </script>
-</body>
-</html>
