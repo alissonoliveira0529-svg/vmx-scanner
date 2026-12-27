@@ -332,3 +332,78 @@
     }
 
     async function toggleCamera() {
+      const video = document.getElementById('cameraVideo');
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        cancelAnimationFrame(scanLoopId);
+        video.classList.remove('active');
+        document.getElementById('btnCamera').textContent = 'Abrir Câmera';
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream;
+        await video.play();
+        video.classList.add('active');
+        document.getElementById('btnCamera').textContent = 'Fechar Câmera';
+
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['qr_code', 'code_128'] });
+          let lastCode = '';
+          let lastTime = 0;
+
+          const tick = async () => {
+            if (!stream) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes.length > 0) {
+                const raw = String(codes[0].rawValue || '').trim().toUpperCase();
+                const now = Date.now();
+                if (raw && (raw !== lastCode || now - lastTime > 2500)) {
+                  lastCode = raw;
+                  lastTime = now;
+                  submitScan(raw);
+                }
+              }
+            } catch {}
+            scanLoopId = requestAnimationFrame(tick);
+          };
+          scanLoopId = requestAnimationFrame(tick);
+        } else {
+          showFeedback('warn', 'Câmera aberta, mas este navegador não tem leitor nativo. Use o campo de texto.');
+        }
+      } catch (err) {
+        showFeedback('err', 'Não foi possível acessar a câmera: ' + err.message);
+      }
+    }
+
+    function switchTab(tab) {
+      ['scan', 'queue', 'config'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('nav-' + t).classList.toggle('active', t === tab);
+      });
+      if (tab === 'scan') applyCaptureModeInput();
+    }
+
+    // Enter dispara o envio imediato (padrão de leitores HID)
+    document.getElementById('labelInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); submitScan(); }
+    });
+    document.getElementById('captureMode').addEventListener('change', applyCaptureModeInput);
+
+    window.addEventListener('online', () => { updateNetBadge(); syncQueue(); });
+    window.addEventListener('offline', updateNetBadge);
+
+    // Inicialização
+    const cfg = loadConfig();
+    if (cfg.apiUrl) document.getElementById('apiUrl').value = cfg.apiUrl;
+    if (cfg.apiKey) document.getElementById('apiKey').value = cfg.apiKey;
+    if (cfg.deviceId) document.getElementById('deviceId').value = cfg.deviceId;
+    updateNetBadge();
+    renderQueue();
+    applyCaptureModeInput();
+  </script>
+</body>
+</html>
